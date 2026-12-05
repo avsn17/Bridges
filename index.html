@@ -119,6 +119,25 @@
     </header>
 
     <section class="panel" id="menu" aria-label="Choose a race">
+
+      <details id="aegis-network">
+        <summary>AEGIS word network</summary>
+        <p>Copy connections from AEGIS, one per line:
+          <code>word | linked word | clue</code>.</p>
+        <p><a href="https://aegis-inky-kappa.vercel.app/"
+              target="_blank" rel="noopener noreferrer">Open AEGIS ↗</a></p>
+        <form id="aegis-form">
+          <label for="aegis-input">Connections</label>
+          <textarea id="aegis-input" rows="5" maxlength="16000" required
+                    style="display:block;width:100%;margin:.5rem 0"
+                    placeholder="river | bank | the edge of a waterway&#10;bank | money | where people keep savings"></textarea>
+          <div class="row">
+            <button type="submit">Use these words</button>
+            <button type="button" id="aegis-reset" hidden>Restore built-in words</button>
+          </div>
+        </form>
+        <p id="aegis-status" role="status">Using the built-in words.</p>
+      </details>
       <div class="row">
         <button type="button" class="primary" id="practice">Practice</button>
         <button type="button" id="daily">Daily race</button>
@@ -683,6 +702,143 @@
     event.preventDefault();
     showLookup(word);
   });
+})();
+</script>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const input = $("aegis-input");
+  const status = $("aegis-status");
+  const key = "bridges-aegis-network-v1";
+  const wordPattern = /^[a-z][a-z'’-]*(?: [a-z][a-z'’-]*)*$/i;
+  const clean = text => text.trim().toLowerCase().replace(/\s+/g, " ");
+
+  function importNetwork(text) {
+    const next = new Map();
+
+    function connect(a, b, clue) {
+      if (!next.has(a)) next.set(a, new Map());
+      next.get(a).set(b, clue);
+    }
+
+    text.split(/\r?\n/).forEach((line, i) => {
+      if (!line.trim()) return;
+      const fields = line.split("|").map(field => field.trim());
+      const [a, b] = fields.slice(0, 2).map(clean);
+      const clue = fields[2];
+      if (fields.length !== 3 || !wordPattern.test(a || "") ||
+          !wordPattern.test(b || "") || a.length > 60 || b.length > 60 ||
+          a === b || !clue || clue.length > 160) {
+        throw new Error(`Line ${i + 1}: enter two different words and a short clue.`);
+      }
+      connect(a, b, clue);
+      connect(b, a, clue);
+    });
+
+    if (next.size < 3) throw new Error("Add at least three connected words.");
+    if (next.size > 200) throw new Error("Use up to 200 words per network.");
+
+    const importedWords = [...next.keys()].sort();
+    const importedPairs = { easy: [], medium: [], hard: [] };
+    const practice = [];
+
+    for (const start of importedWords) {
+      const distance = new Map([[start, 0]]);
+      const queue = [start];
+      for (let i = 0; i < queue.length; i++) {
+        const current = queue[i];
+        for (const neighbor of next.get(current).keys()) {
+          if (distance.has(neighbor)) continue;
+          distance.set(neighbor, distance.get(current) + 1);
+          queue.push(neighbor);
+        }
+      }
+
+      for (const [goal, n] of distance) {
+        const pair = [start, goal];
+        if (n === 2) practice.push(pair);
+        if (n >= 2 && n <= 3) importedPairs.easy.push(pair);
+        else if (n >= 4 && n <= 5) importedPairs.medium.push(pair);
+        else if (n >= 6) importedPairs.hard.push(pair);
+      }
+    }
+
+    if (!practice.length) {
+      throw new Error("Add a route with two links, such as river → bank → money.");
+    }
+
+    // Only replace the playable network after the import validates.
+    graph.clear();
+    for (const [word, edges] of next) graph.set(word, edges);
+    words.splice(0, words.length, ...importedWords);
+    for (const level of Object.keys(importedPairs)) {
+      pairs[level].length = 0;
+      for (const pair of importedPairs[level]) pairs[level].push(pair);
+    }
+
+    const list = $("words");
+    list.replaceChildren();
+    for (const word of importedWords) {
+      const option = document.createElement("option");
+      option.value = word;
+      list.append(option);
+    }
+
+    for (const id of ["start", "goal"]) $(id).value = "";
+    $("menu-status").textContent = "";
+    $("aegis-reset").hidden = false;
+
+    const difficulty = $("difficulty");
+    for (const option of difficulty.options) {
+      option.disabled = !pairs[option.value].length;
+    }
+    if (!pairs[difficulty.value]?.length) difficulty.value = "easy";
+
+    // Daily stays shared: don't label a personal word network as the daily puzzle.
+    $("daily").disabled = true;
+    $("daily").title = "Restore built-in words to play the shared Daily race.";
+
+    if (typeof practicePool !== "undefined") {
+      practicePool.length = 0;
+      for (const pair of practice) practicePool.push(pair);
+    } else if ($("practice")) {
+      $("practice").onclick = () => {
+        const pair = practice[Math.floor(Math.random() * practice.length)];
+        startRace(...pair, "Practice", { practice: true, choices: true });
+      };
+    }
+
+    status.textContent =
+      `Using ${next.size} AEGIS words. Play Practice, Random, or Custom. ` +
+      "Restore built-in words to play the shared Daily race.";
+  }
+
+  $("aegis-form").addEventListener("submit", event => {
+    event.preventDefault();
+    try {
+      importNetwork(input.value);
+      try { localStorage.setItem(key, input.value); }
+      catch { status.textContent += " This browser couldn't save the list after reload."; }
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+
+  $("aegis-reset").onclick = () => {
+    try { localStorage.removeItem(key); } catch {}
+    location.reload();
+  };
+
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      input.value = saved;
+      importNetwork(saved);
+    }
+  } catch (error) {
+    status.textContent = `Couldn't restore the saved network: ${error.message}`;
+  }
 })();
 </script>
 </body>
