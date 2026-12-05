@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bridges — Wiki Race</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 1rem; background: #e4dcef; color: #262044;
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    main {
+      max-width: 46rem; margin: auto; padding: clamp(1rem, 4vw, 2rem);
+      border: 5px solid #262044; background: #fff3d6;
+      box-shadow: 5px 5px #262044;
+    }
+    h1 { font-family: ui-monospace, monospace; margin-bottom: .25rem; }
+    h2 { overflow-wrap: anywhere; }
+    label { display: block; margin: .75rem 0; }
+    input, button {
+      font: inherit; min-height: 44px; padding: .5rem .75rem;
+      border: 2px solid #262044; background: #fffdf6; color: inherit;
+    }
+    input { display: block; width: min(100%, 28rem); }
+    button { cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    :focus-visible { outline: 3px solid #5930b1; outline-offset: 3px; }
+    .primary { background: #ffb1ca; font-weight: 700; }
+    #links { display: flex; flex-wrap: wrap; gap: .5rem; }
+    #links button { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+    #trail { overflow-wrap: anywhere; }
+    .mode input { display: inline-block; width: auto; min-height: 0; }
+    #links .goal-link { background: #ffb1ca; font-weight: 700; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="./index.html" id="home">← Bridges</a>
+    <h1>Wiki Race</h1>
+    <p>Reach the goal by following links from one Wikipedia article to another.</p>
+
+    <form id="setup">
+      <label>Start article <input id="start" value="Moon" required maxlength="160"></label>
+      <label>Goal article <input id="goal" value="Earth" required maxlength="160"></label>
+      <label class="mode">
+        <input id="guided" type="checkbox" checked>
+        Guided mode: no timer, filter links, highlight the goal
+      </label>
+      <button class="primary" id="start-button">Start race</button>
+    </form>
+
+    <section id="race" hidden>
+      <p><strong>Goal:</strong> <span id="target"></span></p>
+      <p id="score"></p>
+      <h2 id="current" tabindex="-1"></h2>
+      <p><strong>Trail:</strong> <span id="trail"></span></p>
+      <label id="filter-label" hidden>
+        Filter links on this page
+        <input id="link-filter" type="search" placeholder="Type part of an article title"
+               autocomplete="off">
+      </label>
+      <p id="no-matches" hidden>No links match. Clear the filter to see every link.</p>
+      <div id="links" aria-label="Links from the current Wikipedia article"></div>
+      <p><a id="source" target="_blank" rel="noopener noreferrer" hidden>Open the goal on Wikipedia ↗</a></p>
+      <button type="button" id="reset">End race</button>
+    </section>
+
+    <p id="status" role="status"></p>
+    <small>Article titles and links come from English Wikipedia. Navigation and search boxes are excluded.</small>
+  </main>
+
+  <script>
+    "use strict";
+
+    const $ = id => document.getElementById(id);
+    const wiki = "https://en.wikipedia.org";
+    const titleKey = title => title.replace(/_/g, " ").trim().toLowerCase();
+    const cache = new Map();
+    let game = null;
+    let timer = null;
+
+    async function article(title) {
+      const key = titleKey(title);
+      if (cache.has(key)) return cache.get(key);
+
+      const query = new URLSearchParams({
+        action: "parse", page: title.trim(), prop: "text",
+        redirects: "1", format: "json", formatversion: "2", origin: "*"
+      });
+      const response = await fetch(`${wiki}/w/api.php?${query}`, {
+        signal: AbortSignal.timeout(12000)
+      });
+      if (!response.ok) throw new Error("Wikipedia couldn’t load. Try again.");
+      const data = await response.json();
+
+      if (!data.parse || typeof data.parse.text !== "string") {
+        throw new Error(`No Wikipedia article found for “${title}”. Check the title.`);
+      }
+
+      const page = data.parse;
+      const doc = new DOMParser().parseFromString(page.text, "text/html");
+      doc.querySelectorAll(
+        ".navbox, .vertical-navbox, .sidebar, .infobox, .reflist, " +
+        ".references, sup.reference, .mw-editsection, .metadata"
+      ).forEach(node => node.remove());
+
+      const links = new Map();
+      for (const a of doc.querySelectorAll('a[href^="/wiki/"], a[href^="./"]')) {
+        const href = a.getAttribute("href");
+        if (a.classList.contains("new") || href.includes("#") || href.includes("?")) continue;
+
+        let next;
+        try {
+          const slug = href.startsWith("/wiki/") ? href.slice(6) : href.slice(2);
+          next = decodeURIComponent(slug).replace(/_/g, " ").trim();
+        } catch {
+          continue;
+        }
+
+        // Exclude non-article namespaces and links back to the same page.
+        if (!next || next.includes(":") || titleKey(next) === titleKey(page.title)) continue;
+        links.set(titleKey(next), next);
+      }
+
+      const result = { title: page.title, id: page.pageid, links };
+      cache.set(key, result);
+      cache.set(titleKey(page.title), result);
+      return result;
+    }
+
+    function score() {
+      if (game.guided) {
+        $("score").textContent = `${game.trail.length - 1} clicks · Untimed`;
+        return;
+      }
+      const seconds = ((game.ended ?? performance.now()) - game.started) / 1000;
+      $("score").textContent = `${game.trail.length - 1} clicks · ${seconds.toFixed(1)}s`;
+    }
+
+    function render() {
+      const current = game.current;
+      const won = current.id === game.goal.id;
+      const box = $("links");
+      $("current").textContent = current.title;
+      $("trail").textContent = game.trail.join(" → ");
+      box.replaceChildren();
+      $("link-filter").value = "";
+      $("filter-label").hidden = !game.guided || won || !current.links.size;
+      $("no-matches").hidden = true;
+      $("source").hidden = !won;
+      $("reset").textContent = won ? "Play again" : "End race";
+      score();
+
+      if (won) {
+        clearInterval(timer);
+        $("status").textContent = "Goal reached!";
+        $("source").href = `${wiki}/wiki/${encodeURIComponent(current.title.replace(/ /g, "_"))}`;
+        $("current").focus();
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      const titles = [...current.links.values()];
+      if (game.guided) {
+        titles.sort((a, b) =>
+          Number(titleKey(b) === titleKey(game.goal.title)) -
+          Number(titleKey(a) === titleKey(game.goal.title)) ||
+          a.localeCompare(b)
+        );
+      }
+      for (const title of titles) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.title = title;
+        const isGoal = game.guided && titleKey(title) === titleKey(game.goal.title);
+        button.textContent = isGoal ? `${title} · Goal` : title;
+        if (isGoal) button.classList.add("goal-link");
+        button.onclick = () => move(title, button);
+        fragment.append(button);
+      }
+      box.append(fragment);
+      $("status").textContent = current.links.size
+        ? "Choose an article link."
+        : "No eligible article links here. End the race and try a different route.";
+      $("current").focus();
+    }
+
+    $("link-filter").addEventListener("input", event => {
+      if (!game?.guided) return;
+      const query = event.target.value.trim().toLowerCase();
+      let matches = 0;
+      for (const button of $("links").querySelectorAll("button")) {
+        button.hidden = !button.dataset.title.toLowerCase().includes(query);
+        if (!button.hidden) matches++;
+      }
+      $("no-matches").hidden = matches > 0;
+    });
+
+    async function move(title, clicked) {
+      const run = game;
+      if (!run || run.loading || run.ended !== null ||
+          !run.current.links.has(titleKey(title))) return;
+
+      run.loading = true;
+      $("links").querySelectorAll("button").forEach(button => button.disabled = true);
+      $("status").textContent = `Loading ${title}…`;
+
+      try {
+        const next = await article(title);
+        if (game !== run) return;
+
+        if (next.id === run.current.id) {
+          $("status").textContent = "That link redirects back here. Try another.";
+          return;
+        }
+
+        run.current = next;
+        run.trail.push(next.title);
+        if (next.id === run.goal.id) run.ended = performance.now();
+        render();
+      } catch {
+        if (game !== run) return;
+        $("status").textContent = "Couldn’t load that page. Retry or choose another link.";
+      } finally {
+        if (game === run) {
+          run.loading = false;
+          $("links").querySelectorAll("button").forEach(button => button.disabled = false);
+          if (clicked.isConnected) clicked.focus();
+        }
+      }
+    }
+
+    $("setup").addEventListener("submit", async event => {
+      event.preventDefault();
+      $("start-button").disabled = true;
+      $("status").textContent = "Loading the start and goal articles…";
+
+      try {
+        const [start, goal] = await Promise.all([
+          article($("start").value), article($("goal").value)
+        ]);
+        if (start.id === goal.id) throw new Error("Choose two different articles.");
+
+        game = {
+          current: start, goal, trail: [start.title],
+          started: performance.now(), ended: null, loading: false,
+          guided: $("guided").checked
+        };
+        $("target").textContent = goal.title;
+        $("setup").hidden = true;
+        $("race").hidden = false;
+        if (!game.guided) timer = setInterval(score, 100);
+        render();
+      } catch (error) {
+        $("status").textContent = error.name === "TimeoutError"
+          ? "Wikipedia took too long to respond. Try again."
+          : error.message;
+      } finally {
+        $("start-button").disabled = false;
+      }
+    });
+
+    $("reset").onclick = () => {
+      clearInterval(timer);
+      game = null;
+      $("race").hidden = true;
+      $("setup").hidden = false;
+      $("status").textContent = "";
+      $("start").focus();
+    };
+  </script>
+</body>
+</html>
