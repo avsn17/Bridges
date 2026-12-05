@@ -132,6 +132,7 @@
                     style="display:block;width:100%;margin:.5rem 0"
                     placeholder="river | bank | the edge of a waterway&#10;bank | money | where people keep savings"></textarea>
           <div class="row">
+            <button type="button" id="aegis-sample">Load sample network</button>
             <button type="submit">Use these words</button>
             <button type="button" id="aegis-reset" hidden>Restore built-in words</button>
           </div>
@@ -873,10 +874,26 @@
       };
     }
 
+    const connections = [...next.values()]
+      .reduce((sum, neighbors) => sum + neighbors.size, 0) / 2;
+    const puzzleCount = Object.values(importedPairs)
+      .reduce((sum, group) => sum + group.length, 0);
     status.textContent =
-      `Using ${next.size} AEGIS words. Play Practice, Random, or Custom. ` +
-      "Restore built-in words to play the shared Daily race.";
+      `${next.size} words · ${connections} connections · ${puzzleCount} start–goal pairs ` +
+      `for Random race. Restore built-in words to play the shared Daily race.`;
   }
+
+  $("aegis-sample").onclick = () => {
+    input.value = [
+      "river | bank | the edge of a waterway",
+      "bank | money | where people keep savings",
+      "money | coin | a piece of metal currency",
+      "coin | heads | one side of a coin toss",
+      "heads | crown | where a crown is worn"
+    ].join("\n");
+    status.textContent = "Sample ready. Select Use these words to play it.";
+    input.focus();
+  };
 
   $("aegis-form").addEventListener("submit", event => {
     event.preventDefault();
