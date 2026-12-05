@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bridges — Word Race</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #fff3d6;
+      --ink: #262044;
+      --card: #fffdf6;
+      --accent: #ffb1ca;
+      --muted: #564d70;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: clamp(12px, 4vw, 36px);
+      background: #e4dcef;
+      color: var(--ink);
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+
+    main {
+      max-width: 42rem;
+      margin: auto;
+      padding: clamp(16px, 4vw, 30px);
+      background: var(--bg);
+      border: 6px solid var(--ink);
+      border-radius: 12px 12px 36px 12px;
+      box-shadow: 6px 6px 0 var(--ink);
+    }
+
+    h1, h2, .eyebrow, .word, button {
+      font-family: ui-monospace, monospace;
+    }
+
+    h1 { margin: 0; font-size: clamp(2rem, 8vw, 3.8rem); line-height: 1; }
+    h2 { margin: 0 0 .5rem; }
+    p { margin: .5rem 0 1rem; }
+    .eyebrow { font-weight: 700; letter-spacing: .12em; color: var(--muted); }
+    .muted { color: var(--muted); }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+    .spread { justify-content: space-between; }
+
+    .panel {
+      margin-top: 1.25rem;
+      padding: 1rem;
+      border: 3px solid var(--ink);
+      background: var(--card);
+      box-shadow: 4px 4px 0 var(--ink);
+    }
+
+    button, input, select {
+      min-height: 44px;
+      padding: .5rem .75rem;
+      color: var(--ink);
+      background: var(--card);
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      font-size: 1rem;
+    }
+
+    button { font-weight: 700; cursor: pointer; }
+    button.primary { background: var(--accent); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+
+    :focus-visible { outline: 3px solid #4f37a6; outline-offset: 3px; }
+
+    .fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+      gap: .75rem;
+      margin-bottom: .75rem;
+    }
+
+    label { display: block; font-weight: 650; }
+    label input { display: block; width: 100%; margin-top: .25rem; }
+    #guess-form { margin-top: 1rem; }
+    #guess-form input { flex: 1 1 12rem; min-width: 0; }
+
+    .word {
+      display: inline-block;
+      padding: .25em .5em;
+      border: 2px solid var(--ink);
+      background: var(--accent);
+      font-size: clamp(1.25rem, 5vw, 2rem);
+      font-weight: 800;
+    }
+
+    #feedback { min-height: 1.5em; }
+    #trail { overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">WORD RACE</p>
+      <h1>BRIDGES</h1>
+      <p>Get from the start word to the goal by typing one related word at a time.</p>
+    </header>
+
+    <section class="panel" id="menu" aria-label="Choose a race">
+      <div class="row">
+        <button type="button" class="primary" id="daily">Daily race</button>
+        <button type="button" id="random">Random race</button>
+        <label for="difficulty">Difficulty</label>
+        <select id="difficulty">
+          <option value="easy">Easy</option>
+          <option value="medium" selected>Medium</option>
+          <option value="hard">Hard</option>
+        </select>
+      </div>
+      <p class="muted">The daily puzzle changes at midnight UTC.</p>
+
+      <form id="custom">
+        <h2>Custom race</h2>
+        <div class="fields">
+          <label>Start word <input id="start" list="words" required></label>
+          <label>Goal word <input id="goal" list="words" required></label>
+        </div>
+        <datalist id="words"></datalist>
+        <button type="submit">Start custom race</button>
+        <p id="menu-status" role="status"></p>
+      </form>
+    </section>
+
+    <section class="panel" id="race" aria-labelledby="race-title" hidden>
+      <div class="row spread">
+        <h2 id="race-title" tabindex="-1"></h2>
+        <button type="button" id="home">Back to menu</button>
+      </div>
+      <p id="route"></p>
+      <p id="score"></p>
+      <p>Current word: <span class="word" id="current"></span></p>
+      <p class="muted" id="clues"></p>
+
+      <form id="guess-form" class="row">
+        <input id="guess" aria-label="Next word" placeholder="Type a related word"
+               autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        <button type="submit" class="primary">Go</button>
+      </form>
+      <p id="feedback" role="status"></p>
+      <div class="row" id="controls">
+        <button type="button" id="back">Undo move</button>
+        <button type="button" id="hint">Hint (+10s)</button>
+      </div>
+      <p><strong>Trail:</strong> <span id="trail"></span></p>
+      <button type="button" id="replay" hidden>Replay this race</button>
+    </section>
+  </main>
+
+  <script>
+    "use strict";
+
+    // Each line defines a two-way word link and a clue for that link.
+    const links = [
+      ["bridge", "river", "something a crossing goes over"],
+      ["bridge", "road", "a route for cars"],
+      ["bridge", "song", "a musical section"],
+      ["river", "bank", "the edge of a waterway"],
+      ["river", "ocean", "where some waterways end"],
+      ["river", "boat", "travel on water"],
+      ["bank", "money", "where people keep savings"],
+      ["money", "coin", "metal currency"],
+      ["coin", "heads", "one side of a toss"],
+      ["heads", "crown", "what royalty wears"],
+      ["crown", "king", "royal headwear"],
+      ["king", "chess", "a piece on a board"],
+      ["chess", "board", "the playing surface"],
+      ["board", "school", "a place for classroom lessons"],
+      ["school", "fish", "a group swimming together"],
+      ["fish", "ocean", "a marine habitat"],
+      ["ocean", "wave", "a swell on the water"],
+      ["wave", "sound", "something that travels as vibrations"],
+      ["sound", "song", "something you can hear"],
+      ["song", "note", "a musical pitch"],
+      ["note", "letter", "a written message"],
+      ["letter", "mail", "something you send"],
+      ["mail", "box", "where deliveries go"],
+      ["box", "ring", "a place for a boxing match"],
+      ["ring", "bell", "something that chimes"],
+      ["bell", "school", "what signals the end of class"],
+      ["road", "car", "a vehicle and where it goes"],
+      ["road", "map", "a way to find directions"],
+      ["map", "treasure", "a clue to something hidden"],
+      ["treasure", "chest", "a container for valuables"],
+      ["chest", "heart", "where a heartbeat comes from"],
+      ["heart", "love", "a symbol for affection"],
+      ["love", "tennis", "the score of zero"],
+      ["tennis", "court", "where a match is played"],
+      ["court", "king", "the people around a ruler"],
+      ["boat", "sail", "what catches the wind"],
+      ["sail", "wind", "what moves a sailboat"],
+      ["wind", "storm", "strong gusts"],
+      ["storm", "cloud", "weather in the sky"],
+      ["cloud", "rain", "water falling from the sky"],
+      ["rain", "umbrella", "something that keeps you dry"],
+      ["car", "park", "where you leave a vehicle"],
+      ["park", "tree", "something growing outdoors"],
+      ["tree", "paper", "what wood pulp can become"],
+      ["paper", "letter", "something to write on"],
+    ];
+
+    const graph = new Map();
+    for (const [a, b, clue] of links) {
+      if (!graph.has(a)) graph.set(a, new Map());
+      if (!graph.has(b)) graph.set(b, new Map());
+      graph.get(a).set(b, clue);
+      graph.get(b).set(a, clue);
+    }
+
+    const words = [...graph.keys()].sort();
+    const $ = id => document.getElementById(id);
+    for (const word of words) {
+      const option = document.createElement("option");
+      option.value = word;
+      $("words").append(option);
+    }
+
+    function distances(from) {
+      const result = new Map([[from, 0]]);
+      const queue = [from];
+      for (let i = 0; i < queue.length; i++) {
+        const word = queue[i];
+        for (const next of graph.get(word).keys()) {
+          if (result.has(next)) continue;
+          result.set(next, result.get(word) + 1);
+          queue.push(next);
+        }
+      }
+      return result;
+    }
+
+    const bands = { easy: [2, 3], medium: [4, 5], hard: [6, Infinity] };
+    const pairs = { easy: [], medium: [], hard: [] };
+
+    for (const start of words) {
+      for (const [goal, n] of distances(start)) {
+        for (const [level, [min, max]] of Object.entries(bands)) {
+          if (n >= min && n <= max) pairs[level].push([start, goal]);
+        }
+      }
+    }
+
+    const normalize = value => value.trim().toLowerCase();
+    let game = null;
+    let timer = null;
+
+    function startRace(start, goal, label) {
+      clearInterval(timer);
+      game = {
+        start, goal, label, route: [start], moves: 0, penalty: 0,
+        toGoal: distances(goal), started: performance.now(), finished: null,
+        hints: 0,
+      };
+
+      $("menu").hidden = true;
+      $("race").hidden = false;
+      $("guess-form").hidden = false;
+      $("controls").hidden = false;
+      $("replay").hidden = true;
+      $("race-title").textContent = label;
+      $("route").textContent = `Start: ${start} → Goal: ${goal}`;
+      $("guess").value = "";
+      $("feedback").textContent = "Use the clues to find your first link.";
+      render();
+      timer = setInterval(renderScore, 100);
+      $("race-title").focus();
+    }
+
+    function renderScore() {
+      const elapsed = (game.finished ?? performance.now()) - game.started;
+      const tenths = Math.floor(elapsed / 100) + game.penalty * 10;
+      $("score").textContent =
+        `Moves: ${game.moves} · Par: ${game.toGoal.get(game.start)} · ` +
+        `Time: ${(tenths / 10).toFixed(1)}s`;
+    }
+
+    function render() {
+      const current = game.route.at(-1);
+      $("current").textContent = current.toUpperCase();
+      $("clues").textContent = current === game.goal
+        ? ""
+        : `Link clues: ${[...new Set(graph.get(current).values())].join(" · ")}`;
+      $("trail").textContent = game.route.join(" → ");
+      $("back").disabled = game.route.length === 1;
+      renderScore();
+    }
+
+    function pickRace(level, daily = false) {
+      const pool = pairs[level];
+      if (!pool.length) {
+        $("menu-status").textContent = "No puzzle at this difficulty.";
+        return;
+      }
+
+      const day = Math.floor(Date.now() / 86400000);
+      const index = daily
+        ? (Math.imul(day, 2654435761) >>> 0) % pool.length
+        : Math.floor(Math.random() * pool.length);
+      const [start, goal] = pool[index];
+      startRace(start, goal, daily ? "Daily race" : "Random race");
+    }
+
+    $("daily").onclick = () => pickRace("medium", true);
+    $("random").onclick = () => pickRace($("difficulty").value);
+
+    $("custom").addEventListener("submit", event => {
+      event.preventDefault();
+      const start = normalize($("start").value);
+      const goal = normalize($("goal").value);
+      if (start === goal || !graph.has(start) || !graph.has(goal)) {
+        $("menu-status").textContent = "Choose two different words from the list.";
+        return;
+      }
+      if (!distances(start).has(goal)) {
+        $("menu-status").textContent = "There is no route between those words.";
+        return;
+      }
+      $("menu-status").textContent = "";
+      startRace(start, goal, "Custom race");
+    });
+
+    $("guess-form").addEventListener("submit", event => {
+      event.preventDefault();
+      if (!game || game.finished !== null) return;
+
+      const input = $("guess");
+      const next = normalize(input.value);
+      const current = game.route.at(-1);
+      if (!next) return;
+
+      if (!graph.has(next)) {
+        $("feedback").textContent = `“${next}” isn’t in this game’s dictionary. No penalty.`;
+        input.select();
+        return;
+      }
+      if (game.route.includes(next)) {
+        $("feedback").textContent = "That word is already on your trail. Try another.";
+        input.select();
+        return;
+      }
+      if (!graph.get(current).has(next)) {
+        game.penalty += 3;
+        $("feedback").textContent = `“${next}” isn’t linked to “${current}”. +3 seconds.`;
+        renderScore();
+        input.select();
+        return;
+      }
+
+      game.route.push(next);
+      game.moves++;
+      game.hints = 0;
+      input.value = "";
+
+      if (next === game.goal) {
+        game.finished = performance.now();
+        clearInterval(timer);
+        $("feedback").textContent = `Bridge complete in ${game.moves} moves!`;
+        $("guess-form").hidden = true;
+        $("controls").hidden = true;
+        $("replay").hidden = false;
+        $("replay").focus();
+      } else {
+        const change = game.toGoal.get(next) - game.toGoal.get(current);
+        $("feedback").textContent = change < 0 ? "Warmer!" :
+          change > 0 ? "Colder. Try a different link." : "Same distance from the goal.";
+        input.focus();
+      }
+
+      render();
+    });
+
+    $("back").onclick = () => {
+      if (game.route.length < 2) return;
+      game.route.pop();
+      game.moves++;
+      game.hints = 0;
+      $("feedback").textContent = "Moved back one word.";
+      render();
+      $("guess").focus();
+    };
+
+    $("hint").onclick = () => {
+      const current = game.route.at(-1);
+      const distance = game.toGoal.get(current);
+      const next = [...graph.get(current).keys()].find(
+        word => !game.route.includes(word) && game.toGoal.get(word) === distance - 1
+      );
+
+      if (!next) {
+        $("feedback").textContent = "Undo a move to open a shorter route. No penalty.";
+        return;
+      }
+      if (game.hints >= next.length - 1) {
+        $("feedback").textContent = "No more letters to reveal. Try the word shown above.";
+        return;
+      }
+
+      game.penalty += 10;
+      game.hints++;
+      const mask = next.slice(0, game.hints).toUpperCase() +
+        "·".repeat(next.length - game.hints);
+      $("feedback").textContent = `Try ${mask} (${next.length} letters). +10 seconds.`;
+      renderScore();
+    };
+
+    $("replay").onclick = () => startRace(game.start, game.goal, game.label);
+    $("home").onclick = () => {
+      clearInterval(timer);
+      game = null;
+      $("race").hidden = true;
+      $("menu").hidden = false;
+      $("daily").focus();
+    };
+  </script>
+</body>
+</html>
