@@ -137,6 +137,19 @@
           </div>
         </form>
         <p id="aegis-status" role="status">Using the built-in words.</p>
+        <section id="aegis-explore" aria-labelledby="aegis-explore-title" hidden>
+          <h3 id="aegis-explore-title">Explore and play</h3>
+          <label for="aegis-word">Start from this word</label>
+          <select id="aegis-word"></select>
+          <p>Pick a connected word to play a one-link round.</p>
+          <div class="row" id="aegis-links"></div>
+          <p>
+            <button type="button" class="primary" id="aegis-two">
+              Find a two-link puzzle
+            </button>
+          </p>
+          <p id="aegis-explore-status" role="status"></p>
+        </section>
       </details>
       <div class="row">
         <button type="button" class="primary" id="practice">Practice</button>
@@ -714,6 +727,47 @@
   const wordPattern = /^[a-z][a-z'’-]*(?: [a-z][a-z'’-]*)*$/i;
   const clean = text => text.trim().toLowerCase().replace(/\s+/g, " ");
 
+  function playAegisRound(start, goal, label) {
+    startRace(start, goal, label, { practice: true, choices: true });
+  }
+
+  function showConnections() {
+    const start = $("aegis-word").value;
+    const neighbors = graph.get(start);
+    const list = $("aegis-links");
+    const two = $("aegis-two");
+    list.replaceChildren();
+    $("aegis-explore-status").textContent = "";
+    if (!neighbors) {
+      two.disabled = true;
+      return;
+    }
+
+    for (const [word, clue] of [...neighbors].sort(([a], [b]) => a.localeCompare(b))) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = `${word} — ${clue}`;
+      button.onclick = () => playAegisRound(start, word, "AEGIS · One-link round");
+      list.append(button);
+    }
+
+    const goals = [...distances(start)]
+      .filter(([, distance]) => distance === 2)
+      .map(([word]) => word);
+    two.disabled = goals.length === 0;
+    two.onclick = () => {
+      if (!goals.length) return;
+      const goal = goals[Math.floor(Math.random() * goals.length)];
+      playAegisRound(start, goal, "AEGIS · Two-link puzzle");
+    };
+    if (!goals.length) {
+      $("aegis-explore-status").textContent =
+        "No two-link puzzle starts here. Pick another word or play a one-link round.";
+    }
+  }
+
+  $("aegis-word").addEventListener("change", showConnections);
+
   function importNetwork(text) {
     const next = new Map();
 
@@ -788,6 +842,16 @@
     for (const id of ["start", "goal"]) $(id).value = "";
     $("menu-status").textContent = "";
     $("aegis-reset").hidden = false;
+    const selector = $("aegis-word");
+    selector.replaceChildren();
+    for (const word of importedWords) {
+      const option = document.createElement("option");
+      option.value = word;
+      option.textContent = word;
+      selector.append(option);
+    }
+    $("aegis-explore").hidden = false;
+    showConnections();
 
     const difficulty = $("difficulty");
     for (const option of difficulty.options) {
