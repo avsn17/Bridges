@@ -30,6 +30,13 @@
     #links { display: flex; flex-wrap: wrap; gap: .5rem; }
     #links button { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
     #trail { overflow-wrap: anywhere; }
+    .race-summary {
+      border: 2px solid #262044; background: #fffdf6;
+      margin: 1rem 0; padding: .75rem 1rem;
+    }
+    .race-summary p { margin: .25rem 0; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+    #guided-back:disabled { cursor: not-allowed; }
     .mode input { display: inline-block; width: auto; min-height: 0; }
     #links .goal-link { background: #ffb1ca; font-weight: 700; }
     [hidden] { display: none !important; }
@@ -42,6 +49,8 @@
     <p>Reach the goal by following links from one Wikipedia article to another.</p>
 
     <form id="setup">
+      <h2>Choose your route</h2>
+      <button type="button" id="tutorial">Use tutorial: Moon → Earth</button>
       <label>Start article <input id="start" value="Moon" required maxlength="160"></label>
       <label>Goal article <input id="goal" value="Earth" required maxlength="160"></label>
       <label class="mode">
@@ -52,10 +61,13 @@
     </form>
 
     <section id="race" hidden>
-      <p><strong>Goal:</strong> <span id="target"></span></p>
-      <p id="score"></p>
+      <div class="race-summary">
+        <p><strong>Goal:</strong> <span id="target"></span></p>
+        <p id="score"></p>
+        <p><strong>Trail:</strong> <span id="trail"></span></p>
+      </div>
       <h2 id="current" tabindex="-1"></h2>
-      <p><strong>Trail:</strong> <span id="trail"></span></p>
+      <p id="race-status" role="status"></p>
       <label id="filter-label" hidden>
         Filter links on this page
         <input id="link-filter" type="search" placeholder="Type part of an article title"
@@ -64,7 +76,10 @@
       <p id="no-matches" hidden>No links match. Clear the filter to see every link.</p>
       <div id="links" aria-label="Links from the current Wikipedia article"></div>
       <p><a id="source" target="_blank" rel="noopener noreferrer" hidden>Open the goal on Wikipedia ↗</a></p>
-      <button type="button" id="reset">End race</button>
+      <div class="actions">
+        <button type="button" id="guided-back" hidden>Back one article</button>
+        <button type="button" id="reset">End race</button>
+      </div>
     </section>
 
     <p id="status" role="status"></p>
@@ -131,12 +146,13 @@
     }
 
     function score() {
+      const clicks = `${game.clicks} ${game.clicks === 1 ? "click" : "clicks"}`;
       if (game.guided) {
-        $("score").textContent = `${game.trail.length - 1} clicks · Untimed`;
+        $("score").textContent = `${clicks} · Untimed`;
         return;
       }
       const seconds = ((game.ended ?? performance.now()) - game.started) / 1000;
-      $("score").textContent = `${game.trail.length - 1} clicks · ${seconds.toFixed(1)}s`;
+      $("score").textContent = `${clicks} · ${seconds.toFixed(1)}s`;
     }
 
     function render() {
@@ -151,11 +167,13 @@
       $("no-matches").hidden = true;
       $("source").hidden = !won;
       $("reset").textContent = won ? "Play again" : "End race";
+      $("guided-back").hidden = !game.guided || won;
+      $("guided-back").disabled = game.history.length <= 1;
       score();
 
       if (won) {
         clearInterval(timer);
-        $("status").textContent = "Goal reached!";
+        $("race-status").textContent = "Goal reached!";
         $("source").href = `${wiki}/wiki/${encodeURIComponent(current.title.replace(/ /g, "_"))}`;
         $("current").focus();
         return;
@@ -181,7 +199,7 @@
         fragment.append(button);
       }
       box.append(fragment);
-      $("status").textContent = current.links.size
+      $("race-status").textContent = current.links.size
         ? "Choose an article link."
         : "No eligible article links here. End the race and try a different route.";
       $("current").focus();
@@ -204,33 +222,55 @@
           !run.current.links.has(titleKey(title))) return;
 
       run.loading = true;
+      $("guided-back").disabled = true;
       $("links").querySelectorAll("button").forEach(button => button.disabled = true);
-      $("status").textContent = `Loading ${title}…`;
+      $("race-status").textContent = `Loading ${title}…`;
 
       try {
         const next = await article(title);
         if (game !== run) return;
 
         if (next.id === run.current.id) {
-          $("status").textContent = "That link redirects back here. Try another.";
+          $("race-status").textContent = "That link redirects back here. Try another.";
           return;
         }
 
         run.current = next;
         run.trail.push(next.title);
+        run.history.push(next);
+        run.clicks++;
         if (next.id === run.goal.id) run.ended = performance.now();
         render();
       } catch {
         if (game !== run) return;
-        $("status").textContent = "Couldn’t load that page. Retry or choose another link.";
+        $("race-status").textContent = "Couldn’t load that page. Retry or choose another link.";
       } finally {
         if (game === run) {
           run.loading = false;
+          $("guided-back").disabled = run.history.length <= 1;
           $("links").querySelectorAll("button").forEach(button => button.disabled = false);
           if (clicked.isConnected) clicked.focus();
         }
       }
     }
+
+    $("tutorial").onclick = () => {
+      $("start").value = "Moon";
+      $("goal").value = "Earth";
+      $("guided").checked = true;
+      $("start-button").focus();
+    };
+
+    $("guided-back").onclick = () => {
+      if (!game?.guided || game.loading || game.ended !== null ||
+          game.history.length <= 1) return;
+      game.history.pop();
+      game.trail.pop();
+      game.current = game.history.at(-1);
+      render();
+      $("race-status").textContent =
+        "Moved back one article. Your click count stays the same.";
+    };
 
     $("setup").addEventListener("submit", async event => {
       event.preventDefault();
@@ -244,10 +284,11 @@
         if (start.id === goal.id) throw new Error("Choose two different articles.");
 
         game = {
-          current: start, goal, trail: [start.title],
+          current: start, goal, trail: [start.title], history: [start], clicks: 0,
           started: performance.now(), ended: null, loading: false,
           guided: $("guided").checked
         };
+        $("status").textContent = "";
         $("target").textContent = goal.title;
         $("setup").hidden = true;
         $("race").hidden = false;
