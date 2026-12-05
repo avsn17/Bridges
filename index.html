@@ -95,6 +95,10 @@
     .dictionary a { color: #4f37a6; text-underline-offset: .2em; }
     #choice-title { margin: .75rem 0 .5rem; font-size: 1rem; }
     #choices button { background: var(--bg); }
+    .dictionary { margin-top: .75rem; }
+    .dictionary a, #trail a { color: #4f37a6; text-underline-offset: .2em; }
+    .helpful-choice { background: var(--accent) !important; }
+    #choice-title { margin: .75rem 0 .5rem; font-size: 1rem; }
     #feedback { min-height: 1.5em; }
     #trail { overflow-wrap: anywhere; }
     [hidden] { display: none !important; }
@@ -105,6 +109,11 @@
     <header>
       <p class="eyebrow">WORD RACE</p>
       <h1>BRIDGES</h1>
+      <p class="muted" id="aegis-credit">
+        A companion to
+        <a href="https://aegis-inky-kappa.vercel.app/"
+           target="_blank" rel="noopener noreferrer">AEGIS (opens in a new tab)</a>
+      </p>
       <p>Get from the start word to the goal by typing one related word at a time.</p>
     </header>
 
@@ -123,6 +132,12 @@
       <p class="muted">New to Bridges? Practice takes just two links. Tap a suggested word or type your own.</p>
       <p class="muted">The daily puzzle changes at midnight UTC.</p>
 
+      <details>
+        <summary>How to play</summary>
+        <p>Every choice is linked to your current word, but some take you farther
+          from the goal. “Warmer” means you’re closer. Use Undo if you get stuck.</p>
+      </details>
+      <p id="practice-note" class="muted">Practice has no timer or penalties.</p>
       <form id="custom">
         <h2>Custom race</h2>
         <div class="fields">
@@ -167,6 +182,25 @@
       <p><strong>Trail:</strong> <span id="trail"></span></p>
       <button type="button" id="replay" hidden>Replay this race</button>
     </section>
+  
+    <details class="panel" id="bridges-dictionary">
+      <summary>Dictionary</summary>
+      <p class="muted">Look up English words, including words outside the game.</p>
+      <div class="row">
+        <button type="button" id="lookup-current" hidden>Define current word</button>
+        <button type="button" id="lookup-goal" hidden>Define goal word</button>
+      </div>
+      <form id="dictionary-form" class="row">
+        <input id="dictionary-input" aria-label="Word to define"
+               placeholder="e.g. bridge" maxlength="60" required>
+        <button type="submit">Look up</button>
+      </form>
+      <p id="dictionary-status" role="status"></p>
+      <ol id="dictionary-definitions"></ol>
+      <a id="dictionary-fallback" target="_blank" rel="noopener noreferrer" hidden>
+        Search Merriam-Webster (opens in a new tab)
+      </a>
+    </details>
   </main>
 
   <script>
@@ -279,6 +313,7 @@
       $("guess-form").hidden = false;
       $("controls").hidden = false;
       $("replay").hidden = true;
+      $("replay").textContent = game.practice ? "Next practice puzzle" : "Replay this race";
       $("race-title").textContent = label;
       $("route").textContent = `Start: ${start} → Goal: ${goal}`;
       $("guess").value = "";
@@ -302,33 +337,36 @@
         `Time: ${(tenths / 10).toFixed(1)}s`;
     }
 
+    const dictionaryURL = word =>
+      "https://www.merriam-webster.com/dictionary/" + encodeURIComponent(word);
+
     function dictionaryLink(id, word, label) {
       const link = $(id);
-      link.href = "https://www.merriam-webster.com/dictionary/" + encodeURIComponent(word);
+      link.href = dictionaryURL(word);
       link.textContent = `Define ${label}: ${word} ↗`;
     }
 
     function renderChoices(current) {
       const panel = $("choice-panel");
       const container = $("choices");
-      container.replaceChildren();
       panel.hidden = !game.choices || game.finished !== null;
+      container.replaceChildren();
       if (panel.hidden) return;
-
-      const choices = [...graph.get(current).keys()].sort()
+      const options = [...graph.get(current).keys()].sort()
         .filter(word => !game.route.includes(word));
 
-      if (!choices.length) {
-        const message = document.createElement("p");
-        message.textContent = "No unused links here. Undo a move to try another route.";
-        container.append(message);
-        return;
+      if (!options.length) {
+        container.textContent = "No unused links here. Undo a move to try another route.";
       }
 
-      for (const word of choices) {
+      for (const word of options) {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = word;
+        if (word === game.suggested) {
+          button.className = "helpful-choice";
+          button.textContent += " · Hint";
+        }
         button.onclick = () => {
           $("guess").value = word;
           $("guess-form").requestSubmit();
@@ -346,7 +384,18 @@
       $("clues").textContent = current === game.goal
         ? ""
         : `Link clues: ${[...new Set(graph.get(current).values())].join(" · ")}`;
-      $("trail").textContent = game.route.join(" → ");
+      const trail = $("trail");
+      trail.replaceChildren();
+      game.route.forEach((word, i) => {
+        if (i) trail.append(" → ");
+        const link = document.createElement("a");
+        link.href = dictionaryURL(word);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = word;
+        link.setAttribute("aria-label", `Define ${word} (opens in a new tab)`);
+        trail.append(link);
+      });
       $("back").disabled = game.route.length === 1;
       renderScore();
     }
@@ -370,6 +419,24 @@
     $("practice").onclick = () => {
       startRace("bridge", "bank", "Practice", { practice: true, choices: true });
     };
+    const practicePool = pairs.easy.filter(([start, goal]) =>
+      distances(start).get(goal) === 2);
+    let lastPractice = -1;
+
+    function startPractice() {
+      if (!practicePool.length) {
+        $("menu-status").textContent = "No practice puzzles are available.";
+        return;
+      }
+      let index = Math.floor(Math.random() * practicePool.length);
+      if (index === lastPractice && practicePool.length > 1) {
+        index = (index + 1) % practicePool.length;
+      }
+      lastPractice = index;
+      startRace(...practicePool[index], "Practice", { practice: true, choices: true });
+    }
+
+    $("practice").onclick = startPractice;
     $("daily").onclick = () => pickRace("medium", true);
     $("random").onclick = () => pickRace($("difficulty").value);
 
@@ -420,12 +487,14 @@
       game.route.push(next);
       game.moves++;
       game.hints = 0;
+      game.suggested = null;
       input.value = "";
+      const connection = `Link: ${current} → ${next} (${graph.get(current).get(next)}).`;
 
       if (next === game.goal) {
         game.finished = performance.now();
         clearInterval(timer);
-        $("feedback").textContent = `Bridge complete in ${game.moves} moves!`;
+        $("feedback").textContent = `Bridge complete in ${game.moves} moves! ${connection}`;
         $("guess-form").hidden = true;
         $("controls").hidden = true;
         $("replay").hidden = false;
@@ -434,6 +503,7 @@
         const change = game.toGoal.get(next) - game.toGoal.get(current);
         $("feedback").textContent = change < 0 ? "Warmer!" :
           change > 0 ? "Colder. Try a different link." : "Same distance from the goal.";
+        $("feedback").textContent += " " + connection;
         input.focus();
       }
 
@@ -445,6 +515,7 @@
       game.route.pop();
       game.moves++;
       game.hints = 0;
+      game.suggested = null;
       $("feedback").textContent = "Moved back one word.";
       render();
       $("guess").focus();
@@ -456,28 +527,21 @@
       const next = [...graph.get(current).keys()].find(
         word => !game.route.includes(word) && game.toGoal.get(word) === distance - 1
       );
-
       if (!next) {
         $("feedback").textContent = "Undo a move to open a shorter route. No penalty.";
         return;
       }
-      if (game.hints >= next.length - 1) {
-        $("feedback").textContent =
-          `Hint: ${next.slice(0, -1).toUpperCase()}· (${next.length} letters).`;
-        return;
-      }
-
-      if (!game.practice) game.penalty += 10;
-      game.hints++;
-      const mask = next.slice(0, game.hints).toUpperCase() +
-        "·".repeat(next.length - game.hints);
-      $("feedback").textContent = `Try ${mask} (${next.length} letters).` +
-        (game.practice ? "" : " +10 seconds.");
-      renderScore();
+      if (!game.suggested && !game.practice) game.penalty += 10;
+      game.suggested = next;
+      $("feedback").textContent = `Try “${next}”. It takes you one step closer.`;
+      render();
     };
 
-    $("replay").onclick = () => startRace(game.start, game.goal, game.label,
-      { practice: game.practice, choices: game.choices });
+    $("replay").onclick = () => {
+      if (game.practice) return startPractice();
+      startRace(game.start, game.goal, game.label, { choices: game.choices });
+    };
+
     $("home").onclick = () => {
       clearInterval(timer);
       game = null;
@@ -486,5 +550,139 @@
       $("daily").focus();
     };
   </script>
+
+<script>
+(() => {
+  const get = id => document.getElementById(id);
+  const panel = get("bridges-dictionary");
+  const input = get("dictionary-input");
+  const status = get("dictionary-status");
+  const definitions = get("dictionary-definitions");
+  const fallback = get("dictionary-fallback");
+  let activeRequest;
+
+  async function lookup(rawWord) {
+    activeRequest?.abort();
+    activeRequest = null;
+    const word = rawWord.trim().toLowerCase();
+    definitions.replaceChildren();
+    fallback.hidden = true;
+
+    if (!/^[a-z][a-z'’-]{0,59}$/i.test(word)) {
+      status.textContent = "Enter one English word, such as bridge or well-being.";
+      return;
+    }
+
+    panel.open = true;
+    input.value = word;
+    const encoded = encodeURIComponent(word);
+    fallback.href = "https://www.merriam-webster.com/dictionary/" + encoded;
+    fallback.hidden = false;
+    status.textContent = `Looking up “${word}”…`;
+
+    const request = new AbortController();
+    activeRequest = request;
+    const timeout = setTimeout(() => request.abort(), 8000);
+
+    try {
+      const response = await fetch(
+        "https://api.dictionaryapi.dev/api/v2/entries/en/" + encoded,
+        { signal: request.signal }
+      );
+      if (activeRequest !== request) return;
+
+      if (response.status === 404) {
+        status.textContent = `No definition found for “${word}”. Check the spelling or try Merriam-Webster.`;
+        return;
+      }
+      if (!response.ok) throw new Error("Dictionary request failed.");
+
+      const entries = await response.json();
+      if (activeRequest !== request) return;
+
+      const seen = new Set();
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        for (const meaning of entry.meanings ?? []) {
+          for (const item of meaning.definitions ?? []) {
+            if (typeof item.definition !== "string" || seen.has(item.definition)) continue;
+            seen.add(item.definition);
+
+            const li = document.createElement("li");
+            li.textContent = meaning.partOfSpeech
+              ? `${meaning.partOfSpeech}: ${item.definition}`
+              : item.definition;
+            definitions.append(li);
+            if (seen.size === 6) break;
+          }
+          if (seen.size === 6) break;
+        }
+        if (seen.size === 6) break;
+      }
+      status.textContent = seen.size
+        ? `Definitions for “${word}”`
+        : `No definition found for “${word}”. Try Merriam-Webster.`;
+    } catch {
+      if (activeRequest === request) {
+        status.textContent = "The dictionary couldn’t load. Try again or open Merriam-Webster.";
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  get("dictionary-form").addEventListener("submit", event => {
+    event.preventDefault();
+    lookup(input.value);
+  });
+
+  function raceWord(which) {
+    if (get("race")?.hidden) return "";
+    if (which === "current") return get("current")?.textContent.trim() || "";
+    return get("route")?.textContent.split("→ Goal: ").at(1)?.trim() || "";
+  }
+
+  function showLookup(word) {
+    panel.open = true;
+    lookup(word);
+    input.focus();
+  }
+
+  for (const which of ["current", "goal"]) {
+    get("lookup-" + which).onclick = () => showLookup(raceWord(which));
+  }
+
+  function syncDictionaryButtons() {
+    for (const which of ["current", "goal"]) {
+      get("lookup-" + which).hidden = !raceWord(which);
+    }
+  }
+
+  panel.addEventListener("toggle", syncDictionaryButtons);
+  const raceSection = get("race");
+  if (raceSection) {
+    new MutationObserver(syncDictionaryButtons).observe(raceSection, {
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
+  }
+  syncDictionaryButtons();
+
+  // Plain clicks open the in-game lookup. Modified clicks keep the external link.
+  document.addEventListener("click", event => {
+    if (event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+
+    const link = event.target.closest("#trail a, #dict-current, #dict-goal");
+    if (!link) return;
+    const word = link.id === "dict-current" ? raceWord("current")
+      : link.id === "dict-goal" ? raceWord("goal")
+      : link.textContent.trim();
+    if (!word) return;
+
+    event.preventDefault();
+    showLookup(word);
+  });
+})();
+</script>
 </body>
 </html>
