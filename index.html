@@ -91,6 +91,10 @@
       font-weight: 800;
     }
 
+    .dictionary { margin-top: .75rem; }
+    .dictionary a { color: #4f37a6; text-underline-offset: .2em; }
+    #choice-title { margin: .75rem 0 .5rem; font-size: 1rem; }
+    #choices button { background: var(--bg); }
     #feedback { min-height: 1.5em; }
     #trail { overflow-wrap: anywhere; }
     [hidden] { display: none !important; }
@@ -106,15 +110,17 @@
 
     <section class="panel" id="menu" aria-label="Choose a race">
       <div class="row">
-        <button type="button" class="primary" id="daily">Daily race</button>
+        <button type="button" class="primary" id="practice">Practice</button>
+        <button type="button" id="daily">Daily race</button>
         <button type="button" id="random">Random race</button>
         <label for="difficulty">Difficulty</label>
         <select id="difficulty">
-          <option value="easy">Easy</option>
-          <option value="medium" selected>Medium</option>
+          <option value="easy" selected>Easy</option>
+          <option value="medium">Medium</option>
           <option value="hard">Hard</option>
         </select>
       </div>
+      <p class="muted">New to Bridges? Practice takes just two links. Tap a suggested word or type your own.</p>
       <p class="muted">The daily puzzle changes at midnight UTC.</p>
 
       <form id="custom">
@@ -137,7 +143,16 @@
       <p id="route"></p>
       <p id="score"></p>
       <p>Current word: <span class="word" id="current"></span></p>
+      <div class="row dictionary">
+        <a id="dict-current" target="_blank" rel="noopener noreferrer"></a>
+        <a id="dict-goal" target="_blank" rel="noopener noreferrer"></a>
+      </div>
       <p class="muted" id="clues"></p>
+      <section id="choice-panel" aria-labelledby="choice-title" hidden>
+        <h3 id="choice-title">Choose a linked word</h3>
+        <div class="row" id="choices"></div>
+        <p class="muted">All these words are linked. Which one takes you closer?</p>
+      </section>
 
       <form id="guess-form" class="row">
         <input id="guess" aria-label="Next word" placeholder="Type a related word"
@@ -251,12 +266,12 @@
     let game = null;
     let timer = null;
 
-    function startRace(start, goal, label) {
+    function startRace(start, goal, label, options = {}) {
       clearInterval(timer);
       game = {
         start, goal, label, route: [start], moves: 0, penalty: 0,
         toGoal: distances(goal), started: performance.now(), finished: null,
-        hints: 0,
+        hints: 0, practice: !!options.practice, choices: !!options.choices,
       };
 
       $("menu").hidden = true;
@@ -269,11 +284,17 @@
       $("guess").value = "";
       $("feedback").textContent = "Use the clues to find your first link.";
       render();
-      timer = setInterval(renderScore, 100);
+      $("hint").textContent = game.practice ? "Free hint" : "Hint (+10s)";
+      if (!game.practice) timer = setInterval(renderScore, 100);
       $("race-title").focus();
     }
 
     function renderScore() {
+      if (game.practice) {
+        $("score").textContent =
+          `Moves: ${game.moves} · Shortest route: ${game.toGoal.get(game.start)} moves · Untimed`;
+        return;
+      }
       const elapsed = (game.finished ?? performance.now()) - game.started;
       const tenths = Math.floor(elapsed / 100) + game.penalty * 10;
       $("score").textContent =
@@ -281,9 +302,47 @@
         `Time: ${(tenths / 10).toFixed(1)}s`;
     }
 
+    function dictionaryLink(id, word, label) {
+      const link = $(id);
+      link.href = "https://www.merriam-webster.com/dictionary/" + encodeURIComponent(word);
+      link.textContent = `Define ${label}: ${word} ↗`;
+    }
+
+    function renderChoices(current) {
+      const panel = $("choice-panel");
+      const container = $("choices");
+      container.replaceChildren();
+      panel.hidden = !game.choices || game.finished !== null;
+      if (panel.hidden) return;
+
+      const choices = [...graph.get(current).keys()].sort()
+        .filter(word => !game.route.includes(word));
+
+      if (!choices.length) {
+        const message = document.createElement("p");
+        message.textContent = "No unused links here. Undo a move to try another route.";
+        container.append(message);
+        return;
+      }
+
+      for (const word of choices) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = word;
+        button.onclick = () => {
+          $("guess").value = word;
+          $("guess-form").requestSubmit();
+        };
+        container.append(button);
+      }
+    }
+
     function render() {
       const current = game.route.at(-1);
       $("current").textContent = current.toUpperCase();
+      dictionaryLink("dict-current", current, "current word");
+      dictionaryLink("dict-goal", game.goal, "goal");
+      renderChoices(current);
       $("clues").textContent = current === game.goal
         ? ""
         : `Link clues: ${[...new Set(graph.get(current).values())].join(" · ")}`;
@@ -304,9 +363,13 @@
         ? (Math.imul(day, 2654435761) >>> 0) % pool.length
         : Math.floor(Math.random() * pool.length);
       const [start, goal] = pool[index];
-      startRace(start, goal, daily ? "Daily race" : "Random race");
+      startRace(start, goal, daily ? "Daily race" : "Random race",
+        { choices: !daily && level === "easy" });
     }
 
+    $("practice").onclick = () => {
+      startRace("bridge", "bank", "Practice", { practice: true, choices: true });
+    };
     $("daily").onclick = () => pickRace("medium", true);
     $("random").onclick = () => pickRace($("difficulty").value);
 
@@ -346,8 +409,9 @@
         return;
       }
       if (!graph.get(current).has(next)) {
-        game.penalty += 3;
-        $("feedback").textContent = `“${next}” isn’t linked to “${current}”. +3 seconds.`;
+        if (!game.practice) game.penalty += 3;
+        $("feedback").textContent = `“${next}” isn’t linked to “${current}”. ` +
+          (game.practice ? "Try one of the choices." : "+3 seconds.");
         renderScore();
         input.select();
         return;
@@ -398,19 +462,22 @@
         return;
       }
       if (game.hints >= next.length - 1) {
-        $("feedback").textContent = "No more letters to reveal. Try the word shown above.";
+        $("feedback").textContent =
+          `Hint: ${next.slice(0, -1).toUpperCase()}· (${next.length} letters).`;
         return;
       }
 
-      game.penalty += 10;
+      if (!game.practice) game.penalty += 10;
       game.hints++;
       const mask = next.slice(0, game.hints).toUpperCase() +
         "·".repeat(next.length - game.hints);
-      $("feedback").textContent = `Try ${mask} (${next.length} letters). +10 seconds.`;
+      $("feedback").textContent = `Try ${mask} (${next.length} letters).` +
+        (game.practice ? "" : " +10 seconds.");
       renderScore();
     };
 
-    $("replay").onclick = () => startRace(game.start, game.goal, game.label);
+    $("replay").onclick = () => startRace(game.start, game.goal, game.label,
+      { practice: game.practice, choices: game.choices });
     $("home").onclick = () => {
       clearInterval(timer);
       game = null;
