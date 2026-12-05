@@ -29,7 +29,14 @@
     .primary { background: #ffb1ca; font-weight: 700; }
     #links { display: flex; flex-wrap: wrap; gap: .5rem; }
     #links button { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
-    #trail { overflow-wrap: anywhere; }
+    #trail, #result-route { overflow-wrap: anywhere; }
+    #race-results {
+      margin: 1rem 0;
+      padding: 1rem;
+      border: 2px solid #262044;
+      background: #fffdf6;
+    }
+    #race-results h3 { margin-top: 0; }
     .race-summary {
       border: 2px solid #262044; background: #fffdf6;
       margin: 1rem 0; padding: .75rem 1rem;
@@ -75,7 +82,18 @@
       </label>
       <p id="no-matches" hidden>No links match. Clear the filter to see every link.</p>
       <div id="links" aria-label="Links from the current Wikipedia article"></div>
-      <p><a id="source" target="_blank" rel="noopener noreferrer" hidden>Open the goal on Wikipedia ↗</a></p>
+      <section id="race-results" aria-labelledby="results-title" hidden>
+        <h3 id="results-title" tabindex="-1">Goal reached!</h3>
+        <p id="result-summary"></p>
+        <p id="result-best"></p>
+        <p id="result-route"></p>
+        <div class="actions">
+          <button type="button" class="primary" id="replay-route">Replay this route</button>
+          <button type="button" id="copy-result">Copy result</button>
+        </div>
+        <p id="copy-status" role="status"></p>
+        <p><a id="source" target="_blank" rel="noopener noreferrer" hidden>Open the goal on Wikipedia ↗</a></p>
+      </section>
       <div class="actions">
         <button type="button" id="guided-back" hidden>Back one article</button>
         <button type="button" id="reset">End race</button>
@@ -155,6 +173,73 @@
       $("score").textContent = `${clicks} · ${seconds.toFixed(1)}s`;
     }
 
+    function showResults(run) {
+      const ms = run.ended - run.started;
+      const clickLabel = n => `${n} ${n === 1 ? "click" : "clicks"}`;
+      const formatTime = n => `${(n / 1000).toFixed(1)}s`;
+      const mode = run.guided ? "Guided" : "Timed";
+      const route = run.trail.join(" → ");
+      const storageKey = `bridges-wiki-best-v1:${run.history[0].id}:${run.goal.id}:${mode}`;
+
+      if (!run.result) {
+        let bestText = "Personal best unavailable in this browser.";
+        try {
+          const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+          const best = saved && Number.isInteger(saved.clicks) &&
+            saved.clicks > 0 && Number.isFinite(saved.ms) && saved.ms >= 0
+            ? saved : null;
+          const improved = !best || run.clicks < best.clicks ||
+            (!run.guided && run.clicks === best.clicks && ms < best.ms);
+
+          if (improved) {
+            localStorage.setItem(storageKey, JSON.stringify({ clicks: run.clicks, ms }));
+            bestText = "New personal best for this route!";
+          } else {
+            bestText = `Personal best: ${clickLabel(best.clicks)}` +
+              (run.guided ? "." : ` · ${formatTime(best.ms)}.`);
+          }
+        } catch {
+          // A storage error shouldn't prevent the player from finishing.
+        }
+
+        const summary = `${mode} · ${clickLabel(run.clicks)}` +
+          (run.guided ? " · Untimed" : ` · ${formatTime(ms)}`);
+        run.result = {
+          summary, bestText, route,
+          copy: `Bridges Wiki Race — ${summary}\n${route}`
+        };
+      }
+
+      $("result-summary").textContent = run.result.summary;
+      $("result-best").textContent = run.result.bestText;
+      $("result-route").textContent = run.result.route;
+      $("copy-status").textContent = "";
+      $("results-title").focus();
+    }
+
+    $("replay-route").onclick = () => {
+      if (!game?.result) return;
+      $("start").value = game.history[0].title;
+      $("goal").value = game.goal.title;
+      $("guided").checked = game.guided;
+      $("reset").click();
+      $("setup").requestSubmit();
+    };
+
+    $("copy-result").onclick = async () => {
+      const run = game;
+      if (!run?.result) return;
+      try {
+        await navigator.clipboard.writeText(run.result.copy);
+        if (game === run) $("copy-status").textContent = "Result copied.";
+      } catch {
+        if (game === run) {
+          $("copy-status").textContent =
+            "Clipboard unavailable. Select and copy the result above.";
+        }
+      }
+    };
+
     function render() {
       const current = game.current;
       const won = current.id === game.goal.id;
@@ -166,7 +251,8 @@
       $("filter-label").hidden = !game.guided || won || !current.links.size;
       $("no-matches").hidden = true;
       $("source").hidden = !won;
-      $("reset").textContent = won ? "Play again" : "End race";
+      $("reset").textContent = won ? "Choose another route" : "End race";
+      $("race-results").hidden = !won;
       $("guided-back").hidden = !game.guided || won;
       $("guided-back").disabled = game.history.length <= 1;
       score();
@@ -175,7 +261,7 @@
         clearInterval(timer);
         $("race-status").textContent = "Goal reached!";
         $("source").href = `${wiki}/wiki/${encodeURIComponent(current.title.replace(/ /g, "_"))}`;
-        $("current").focus();
+        showResults(game);
         return;
       }
 
