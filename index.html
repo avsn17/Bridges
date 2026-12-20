@@ -32,7 +32,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .cur{text-align:center;font-size:2.6rem;margin:10px 0 4px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .opt{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;text-align:left}
-.opt:hover:not(:disabled){border-color:var(--ac)}.opt small{display:block;color:var(--mut)}
+.opt:hover:not(:disabled){border-color:var(--ac)}.opt small{display:block;color:var(--mut)}.found-word{color:var(--fg);background:var(--acs);font-weight:700;padding:0 3px}
 .opt.hint{border-color:var(--ac);box-shadow:0 0 0 3px var(--acs)}
 .opt.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--card))}
 .opt.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--card))}
@@ -193,7 +193,7 @@ app.innerHTML=`${head(G.label+' · par '+G.par)}
 ${G.ch?`<div class="small mut">Beat ${esc(G.ch.n)}: ${G.ch.c} moves in ${(G.ch.t/10).toFixed(1)}s</div>`:''}${G.live?`<div id="sb" class="card small">${sbHTML()}</div>`:''}<div class="bar meter" style="margin:8px 0"><i style="width:${pct}%"></i></div>
 <div class="guide">${mascot(G.mood)}<div class="bubble">${G.msg}${G.rep?'<div style="margin-top:8px"><button class="btn ghost" onclick="acceptWord()">👍 This should count</button></div>':''}</div></div>
 <div class="cur"><div class="tg">${tiles(W[c],1)}</div><div class="small mut" style="margin-top:6px">${DATA[c][1]}</div></div><div class="row" style="gap:8px"><input id="gi" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="type a linked word…" onkeydown="if(event.key==='Enter')guess()"><button class="btn" onclick="guess()">GO</button></div>
-<div class="small mut" style="margin:10px 0 6px">Meanings of ${cap(W[c])}. Type a word that fits one:</div>${DATA[c][2].map(([g,ids],k)=>`<div class="card sg" style="--sc:${hue(CC[k%6])}"><div class="small">${g}</div><div class="small mut">${ids.length} link${ids.length>1?'s':''} ${G.lv===2?'■'.repeat(Math.min(ids.length,12)):ids.map(i=>G.lv===0?W[i][0].toUpperCase()+'_'.repeat(W[i].length-1):'_'.repeat(W[i].length)).join('  ')}</div></div>`).join('')}
+<div class="small mut" style="margin:10px 0 6px">Meanings of ${cap(W[c])}. Type a word that fits one:</div>${DATA[c][2].map(([g,ids],k)=>`<div class="card sg" style="--sc:${hue(CC[k%6])}"><div class="small">${g}</div><div class="small mut">${ids.length} link${ids.length>1?'s':''} ${ids.map(i=>G.path.includes(i)?`<b class="found-word">${esc(cap(W[i]))}</b>`:G.lv===0?W[i][0].toUpperCase()+'_'.repeat(W[i].length-1):G.lv===2?'■'.repeat(Math.min(W[i].length,12)):'_'.repeat(W[i].length)).join('  ')}</div></div>`).join('')}
 
 <div class="card" style="padding:8px;margin-top:14px">${trailSVG()}</div><details class="card small"><summary>? Why these links</summary>${routeList()||'<p class="mut">Make your first move to see how words connect.</p>'}<p class="mut" style="margin-top:10px">Each word links to others by meaning: synonyms, related words, opposites and parts. The cards above name the meanings. Par is the shortest possible route.</p></details>
 <div class="row"><button class="btn ghost" onclick="back()" ${G.path.length<2?'disabled':''}>Back</button><button class="btn ghost" onclick="rhint()">Hint +5s</button></div>`;tick();const e=document.getElementById('gi');e&&e.focus()}
